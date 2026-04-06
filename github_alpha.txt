@@ -1,0 +1,1049 @@
+### Simulation Code ####
+
+# Load libraries
+library(GenSA)
+library(pracma)
+
+# PDF of APT distribution
+dAPT <- function(x, alpha, theta) {
+  if (x <= 0) return(0)
+  if (alpha != 1) {
+    term1 <- (log(alpha) / (alpha - 1)) * (theta / (1 + theta))
+    term2 <- exp(-2 * theta * x) * ((1 + theta) * exp(theta * x) + 2 * theta * x - 1)
+    term3 <- alpha ^ (1 - (1 + (theta * x / (1 + theta)) * exp(-theta * x)) * exp(-theta * x))
+    return(term1 * term2 * term3)
+  } else {
+    return((theta / (1 + theta)) * exp(-2 * theta * x) *
+             ((1 + theta) * exp(theta * x) + 2 * theta * x - 1))
+  }
+}
+
+# Proposal distribution: Exponential(1)
+proposal <- function(x) {
+  dexp(x, rate = 1)
+}
+
+# Metropolis-Hastings Sampler for APT
+metrop_APT <- function(N, y0, alpha, theta) {
+  sample <- numeric(N)
+  sample[1] <- y0
+  
+  for (i in 2:N) {
+    x.star <- rexp(1, rate = 1)   # candidate from proposal
+    r <- (dAPT(x.star, alpha, theta) / dAPT(sample[i-1], alpha, theta)) *
+         (proposal(sample[i-1]) / proposal(x.star))
+    u <- runif(1)
+    if (u < min(1, r)) {
+      sample[i] <- x.star
+    } else {
+      sample[i] <- sample[i-1]
+    }
+  }
+  return(sample)
+}
+
+### Simulation study ###
+g <- 10     # number of replications (keep small if you want to see all histograms)
+n <- 100    # sample size
+aa <- array(0, dim=c(g,2))  # to store estimates (alpha, theta)
+
+true.alpha <- 1.5
+true.theta <- 2
+
+for (j in 1:g) {
+  # Step 1: Generate large MH chain
+  sim_data <- metrop_APT(5*n, 0.5, true.alpha, true.theta)  # oversampling for burn-in
+  filtered_data <- sim_data[(n+1):(5*n)]   # keep last n observations
+  
+  # Step 2: Plot histogram after each replication
+  hist(filtered_data, probability=TRUE, col="lightblue", breaks=30,
+       main=paste("Replication", j, " (n=", n, ")", sep=""),
+       xlab="Simulated values", ylab="Density")
+  
+  # Step 3: Define negative log-likelihood
+  NLL <- function(par) {
+    a <- par[1]; t <- par[2]
+    if (a <= 0 || t <= 0) return(1e6)  # constraints
+    -sum(log(sapply(filtered_data, dAPT, alpha=a, theta=t) + 1e-12))
+  }
+  
+  # Step 4: Estimate parameters using GenSA
+  lower <- c(0.1, 0.1)
+  upper <- c(5, 5)
+  out <- GenSA(lower=lower, upper=upper, fn=NLL,
+               control=list(threshold.stop=-Inf, verbose=FALSE))
+  
+  aa[j,] <- out$par
+  print(paste("Replication", j, "done"))
+# Step 5: Print estimates for each replication
+  cat("\nReplication", j, "completed\n")
+  cat(" Estimated alpha =", round(out$par[1],4),
+      " | Estimated theta =", round(out$par[2],4), "\n")
+
+}
+
+### Results ###
+est.alpha <- aa[,1]
+est.theta <- aa[,2]
+
+# Bias
+bias.alpha <- mean(est.alpha) - true.alpha
+bias.theta <- mean(est.theta) - true.theta
+
+# Variance
+var.alpha <- var(est.alpha)
+var.theta <- var(est.theta)
+
+# MSE
+MSE.alpha <- var.alpha + bias.alpha^2
+MSE.theta <- var.theta + bias.theta^2
+
+# Covariance and Correlation
+cov_matrix <- cov(aa)
+cor_matrix <- cor(aa)
+
+# Display
+cat("Bias(alpha) =", bias.alpha, "\n")
+cat("Bias(theta) =", bias.theta, "\n")
+cat("MSE(alpha) =", MSE.alpha, "\n")
+cat("MSE(theta) =", MSE.theta, "\n\n")
+
+cat("Covariance matrix:\n")
+print(cov_matrix)
+
+cat("Correlation matrix:\n")
+print(cor_matrix)
+
+
+
+### HRF  ####
+# ===============================================================
+# Hazard Rate Function (HRF) of α-PTML Distribution
+# ===============================================================
+
+# Define the HRF function
+h_ATP <- function(x, alpha, theta) {
+  if (alpha != 1) {
+    num <- (log(alpha) / (alpha - 1)) * (theta / (1 + theta)) *
+      exp(-2 * theta * x) * ((1 + theta) * exp(theta * x) + 2 * theta * x - 1) *
+      alpha^(1 - (1 + (theta * x / (1 + theta)) * exp(-theta * x)) * exp(-theta * x))
+
+    den <- 1 - ((alpha^(1 - (1 + (theta * x / (1 + theta)) * exp(-theta * x)) * exp(-theta * x)) - 1) / (alpha - 1))
+    return(num / den)
+  } else {
+    num <- (theta / (1 + theta)) * exp(-2 * theta * x) * ((1 + theta) * exp(theta * x) + 2 * theta * x - 1)
+    den <- 1 - (1 - (1 + (theta * x / (1 + theta)) * exp(-theta * x)) * exp(-theta * x))
+    return(num / den)
+  }
+}
+
+# ===============================================================
+# Plot HRF for different (α, θ)
+# ===============================================================
+x <- seq(0, 4, length.out = 400)
+
+params <- list(
+  c(1.5, 1.1),
+  c(2.5, 2.0),
+  c(2.0, 1.3),
+  c(3.0, 3.0),
+  c(2.0, 0.7),
+  c(1.5, 2.0)
+)
+
+cols <- c("black", "cyan", "blue", "green", "magenta", "purple")
+
+# Initialize empty plot
+plot(NULL, xlim = c(0, 4), ylim = c(0, 4),
+     xlab = "x", ylab = "Hazard rate h(x)",
+     main = "Hazard Rate Function of α-PTML Distribution",
+     cex.lab = 1.1, cex.axis = 1, las = 1)
+
+# Add lines for each parameter pair
+for (i in 1:length(params)) {
+  alpha <- params[[i]][1]
+  theta <- params[[i]][2]
+  lines(x, h_ATP(x, alpha, theta), col = cols[i], lwd = 2)
+}
+
+# Add legend
+legend("topright",
+       legend = c("α=1.5, θ=1.1",
+                  "α=2.5, θ=2.0",
+                  "α=2.0, θ=1.3",
+                  "α=3.0, θ=3.0",
+                  "α=2.0, θ=0.7",
+                  "α=1.5, θ=2.0"),
+       col = cols, lwd = 2, bty = "n", cex = 0.9)
+
+
+
+
+#### Estimation ####
+
+########### NEW #################
+
+# Example data (replace this with your dataset)
+x <- c(14.918, 10.656, 12.274, 10.289, 10.832, 7.099, 5.928, 13.211, 7.968, 7.584, 5.555, 6.027, 4.097, 3.611,
+4.960, 7.498, 6.940, 5.307, 5.048, 2.857, 2.254, 5.431, 4.462, 3.883, 3.461, 3.647, 1.974, 1.273, 1.416,
+4.235)
+
+# PDF of APT distribution
+dAPT <- function(x, alpha, theta) {
+  if (alpha != 1) {
+    term1 <- (log(alpha) / (alpha - 1)) * (theta / (1 + theta))
+    term2 <- exp(-2 * theta * x) * ((1 + theta) * exp(theta * x) + 2 * theta * x - 1)
+    term3 <- alpha^(1 - (1 + (theta * x / (1 + theta)) * exp(-theta * x)) * exp(-theta * x))
+    return(term1 * term2 * term3)
+  } else {
+    term1 <- (theta / (1 + theta))
+    term2 <- exp(-2 * theta * x) * ((1 + theta) * exp(theta * x) + 2 * theta * x - 1)
+    return(term1 * term2)
+  }
+}
+
+
+# Negative log-likelihood function
+nll <- function(par) {
+  alpha <- par[1]
+  theta <- par[2]
+  
+  if (alpha <= 0 || theta <= 0) return(Inf)  # Parameter constraints
+  
+  dens <- dAPT(x, alpha, theta)
+  if (any(dens <= 0 | is.nan(dens))) return(Inf)  # Avoid log(0) or invalid values
+  
+  return(-sum(log(dens)))
+}
+
+# Parameter bounds
+lower <- c(0.00001, 0.00001)   # alpha > 0, theta > 0
+upper <- c(180, 180)
+
+# Run GenSA optimization
+set.seed(123)
+out <- GenSA(lower = lower, upper = upper, fn = nll,
+             control = list(verbose = TRUE))
+
+# Estimated parameters
+out[c("value","par","counts")]
+
+
+
+
+
+
+# CDF of APT distribution
+pAPT <- function(x, alpha, theta) {
+  if (alpha != 1) {
+    num <- alpha^(1 - (1 + (theta * x / (1 + theta)) * exp(-theta * x)) * exp(-theta * x)) - 1
+    den <- alpha - 1
+    return(num / den)
+  } else {
+    return(1 - (1 + (theta * x / (1 + theta)) * exp(-theta * x)) * exp(-theta * x))
+  }
+}
+
+
+# Extract estimated parameters
+alpha_hat <- out$par[1]
+theta_hat <- out$par[2]
+
+# Run Kolmogorov–Smirnov test
+ks_result <- ks.test(x, "pAPT", alpha_hat, theta_hat)
+
+# Print results
+print(ks_result)
+
+
+
+
+################## APT ###########################
+
+# Example data (replace this with your dataset)
+x <- c(14.918, 10.656, 12.274, 10.289, 10.832, 7.099, 5.928, 13.211, 7.968, 7.584, 5.555, 6.027, 4.097, 3.611,
+4.960, 7.498, 6.940, 5.307, 5.048, 2.857, 2.254, 5.431, 4.462, 3.883, 3.461, 3.647, 1.974, 1.273, 1.416,
+4.235)
+
+# --- PDF of APTL distribution ---
+dAPTL <- function(x, alpha, theta) {
+  if (alpha != 1) {
+    term1 <- (log(alpha) / (alpha - 1)) * ((theta^2) / (theta + 1)) * (1 + x) * exp(-theta * x)
+    term2 <- alpha^(1 - ((1 + theta + theta * x) / (theta + 1)) * exp(-theta * x))
+    return(term1 * term2)
+  } else {
+    return(((theta^2) / (theta + 1)) * (1 + x) * exp(-theta * x))
+  }
+}
+
+# --- CDF of APTL distribution ---
+pAPTL <- function(x, alpha, theta) {
+  if (alpha != 1) {
+    num <- alpha^(1 - ((1 + theta + theta * x) / (theta + 1)) * exp(-theta * x)) - 1
+    den <- alpha - 1
+    return(num / den)
+  } else {
+    return(1 - ((1 + theta + theta * x) / (theta + 1)) * exp(-theta * x))
+  }
+}
+
+# --- Negative log-likelihood ---
+nll_APTL <- function(par) {
+  alpha <- par[1]
+  theta <- par[2]
+  
+  if (alpha <= 0 || theta <= 0) return(Inf)  # parameter constraints
+  
+  dens <- dAPTL(x, alpha, theta)
+  if (any(dens <= 0 | is.nan(dens))) return(Inf)  # avoid log(0)
+  
+  return(-sum(log(dens)))
+}
+
+# --- Parameter bounds ---
+lower <- c(0.00001, 0.00001)
+upper <- c(100, 100)
+
+# --- Run GenSA optimization ---
+set.seed(123)
+out_APTL <- GenSA(lower = lower, upper = upper, fn = nll_APTL,
+                  control = list(verbose = TRUE))
+
+# --- Estimated parameters ---
+alpha_hat <- out_APTL$par[1]
+theta_hat <- out_APTL$par[2]
+print(out_APTL[c("value","par","counts")])
+
+# --- KS test ---
+ks_result <- ks.test(x, "pAPTL", alpha_hat, theta_hat)
+print(ks_result)
+
+
+
+############# Lindley  #####################
+# Example data (replace this with your dataset)
+x <- c(14.918, 10.656, 12.274, 10.289, 10.832, 7.099, 5.928, 13.211, 7.968, 7.584, 5.555, 6.027, 4.097, 3.611,
+4.960, 7.498, 6.940, 5.307, 5.048, 2.857, 2.254, 5.431, 4.462, 3.883, 3.461, 3.647, 1.974, 1.273, 1.416,
+4.235)
+
+
+
+# --- PDF of Lindley distribution ---
+dLindley <- function(x, theta) {
+  if (theta <= 0) return(rep(0, length(x)))
+  return((theta^2 / (1 + theta)) * (1 + x) * exp(-theta * x))
+}
+
+# --- CDF of Lindley distribution ---
+pLindley <- function(x, theta) {
+  if (theta <= 0) return(rep(0, length(x)))
+  return(1 - (1 + (theta * x) / (1 + theta)) * exp(-theta * x))
+}
+
+# --- Negative log-likelihood function ---
+nll <- function(par) {
+  theta <- par[1]
+  if (theta <= 0) return(Inf)
+  
+  dens <- dLindley(x, theta)
+  if (any(dens <= 0 | is.nan(dens))) return(Inf)
+  
+  return(-sum(log(dens)))
+}
+
+# --- Parameter bounds ---
+lower <- c(0.0001)
+upper <- c(100)
+
+# --- Run GenSA optimization ---
+set.seed(123)
+out <- GenSA(lower = lower, upper = upper, fn = nll,
+             control = list(verbose = TRUE))
+
+# Estimated parameter
+theta_hat <- out$par[1]
+print(out)
+
+# --- KS Test ---
+ks_result <- ks.test(x, "pLindley", theta_hat)
+print(ks_result)
+
+
+
+######## Weibull  ############
+
+# --- Example dataset (replace with your data) ---
+x <- c(14.918, 10.656, 12.274, 10.289, 10.832, 7.099, 5.928, 13.211, 7.968, 7.584, 5.555, 6.027, 4.097, 3.611,
+4.960, 7.498, 6.940, 5.307, 5.048, 2.857, 2.254, 5.431, 4.462, 3.883, 3.461, 3.647, 1.974, 1.273, 1.416,
+4.235)
+
+
+
+
+# --- PDF of Weibull distribution ---
+dWeibull_custom <- function(x, shape, scale) {
+  if (shape <= 0 || scale <= 0) return(rep(0, length(x)))
+  return((shape / scale) * (x / scale)^(shape - 1) * exp(-(x / scale)^shape))
+}
+
+# --- CDF of Weibull distribution ---
+pWeibull_custom <- function(x, shape, scale) {
+  if (shape <= 0 || scale <= 0) return(rep(0, length(x)))
+  return(1 - exp(-(x / scale)^shape))
+}
+
+# --- Negative log-likelihood ---
+nll_Weibull <- function(par) {
+  shape <- par[1]
+  scale <- par[2]
+  
+  if (shape <= 0 || scale <= 0) return(Inf)
+  
+  dens <- dWeibull_custom(x, shape, scale)
+  if (any(dens <= 0 | is.nan(dens))) return(Inf)
+  
+  return(-sum(log(dens)))
+}
+
+# --- Parameter bounds ---
+lower <- c(0.0001, 0.0001)  # shape > 0, scale > 0
+upper <- c(50, 500)
+
+# --- Run GenSA optimization ---
+set.seed(123)
+out_Weibull <- GenSA(lower = lower, upper = upper, fn = nll_Weibull,
+                     control = list(verbose = TRUE))
+
+# --- Estimated parameters ---
+shape_hat <- out_Weibull$par[1]
+scale_hat <- out_Weibull$par[2]
+print(out_Weibull[c("value","par","counts")])
+
+# --- KS test ---
+ks_result <- ks.test(x, "pWeibull_custom", shape_hat, scale_hat)
+print(ks_result)
+
+
+
+### Combined Plot ######
+
+# --- Histogram of data ---
+hist(x, breaks =8, freq = FALSE, col = "lightgray",
+     main = "Histogram with Fitted APT and Lindley PDFs",
+      ylim = c(0, 0.15), xlab = "x", border = "white")
+
+# --- Overlay fitted APT PDF ---
+curve(dAPT(x, alpha_hat, theta_hat),
+      from = min(x), to = max(x),
+      add = TRUE, col = "red", lwd = 2, lty = 1)
+
+# --- Overlay fitted Lindley PDF ---
+curve(dLindley(x, theta_hat),
+      from = min(x), to = max(x),
+      add = TRUE, col = "blue", lwd = 2, lty = 2)
+
+
+# Overlay APTL PDF
+curve(dAPTL(x, out_APTL$par[1], out_APTL$par[2]),
+      from = min(x), to = max(x),
+      add = TRUE, col = "black", lwd = 2, lty = 3)
+
+# Overlay Weibull PDF
+curve(dWeibull_custom(x, out_Weibull$par[1], out_Weibull$par[2]),
+      from = min(x), to = max(x),
+      add = TRUE, col = "purple", lwd = 2, lty = 4)
+
+# Add Legend
+legend("topright",
+       legend = c("NEW", "APTL", "Lindley", "Weibull"),
+       col = c("red", "blue", "darkgreen", "purple"),
+       lwd = 2, lty = c(1,2,3,4))
+
+
+
+ 
+
+ 
+
+### NEW  #####
+
+# Load library
+library(GenSA)
+
+# Example data (replace this with your dataset)
+x <- c( 80,  80, 56, 88, 49,  57, 71 , 60 , 89 , 54 , 88 , 87 ,57 , 92 , 51 ,
+ 85 , 51 , 72 , 80 , 43 , 79 , 51 , 78 , 84 , 75 , 89 , 58 , 96 , 85 , 
+47 ,77 , 60 , 82 , 50 , 65 , 84,   60 , 84 , 52 , 80 , 75 , 57 , 86 , 69 , 
+88 , 78 , 77 , 87 , 77 , 74 , 52 , 81 , 69 , 68 , 56 , 71 , 78 , 72 , 92 ,
+ 86 , 81 , 108 , 69 , 75 , 68 , 75 , 50 , 50 , 75 , 78 , 87 , 73 , 89 , 77 ,
+ 77 , 87 , 61 , 53 , 54 , 57 , 53 , 69 , 81 , 82 , 90 , 80 , 80 , 55 , 55 , 93 ,
+ 73 , 61 , 55 , 83 , 93 , 77 , 60 , 82 , 87 , 49 , 53 , 54 , 83 , 48 , 53 , 
+82 , 84 , 96 , 65 , 81 , 85 , 57 , 70 , 48 , 82 , 73 , 61 , 84 , 73 , 89 , 84 , 
+62 , 93 ,57 , 93 , 63 , 54 , 79 , 54 , 84 , 50 , 84 , 85 , 54 , 76 , 73 , 87 , 76 ,
+ 58 , 80 , 80 , 78 , 77 , 62 , 79 , 73 , 81 , 57 , 74 , 83 , 57 , 81 , 59 , 79 , 72 , 
+50 , 88 , 62 , 86 , 57 , 82 , 85 , 68 , 81 , 78 , 90 , 74 , 78 , 76 , 71 , 71 , 62 , 
+80 , 78 , 78 , 79 , 77 , 87 , 49 ,81 , 74 , 81 , 76 , 78 , 91 ,78 , 85 , 74 , 94 , 52 ,
+ 53 , 76 , 75 ,59 , 75 , 98 , 86 , 74 , 65 , 81 , 50 , 48 , 49 , 81 , 76 , 66 , 83 , 78 ,
+ 79 , 66 ,58 , 87 , 82 , 79 , 89 , 84 , 91 , 53 , 72 , 65 , 87 , 48 , 50 , 80 , 77 , 84 , 76 , 93 , 
+87 , 50 , 75 , 50 , 59 , 47 , 48 , 87 , 65 , 83 , 80 , 87, 93 , 51 , 79 , 60 , 89 , 51 , 54 ,
+ 82 , 72 , 80 , 45 , 78 , 86 , 58 , 78 , 50 , 93 , 54 , 53 , 81 , 77 , 88 , 72 , 87 , 78 , 49 , 
+79 , 50 , 71 , 52 ,52 , 92 , 75 , 84 , 54 , 85 , 83 , 50 , 78 , 74 , 79 ,58 , 60 , 88 , 64 , 76 , 
+74 , 88 , 87 , 62 , 80 , 65 , 65 , 79 , 49 , 93 , 49 , 89 , 78)
+
+# PDF of APT distribution
+dAPT <- function(x, alpha, theta) {
+  if (alpha != 1) {
+    term1 <- (log(alpha) / (alpha - 1)) * (theta / (1 + theta))
+    term2 <- exp(-2 * theta * x) * ((1 + theta) * exp(theta * x) + 2 * theta * x - 1)
+    term3 <- alpha^(1 - (1 + (theta * x / (1 + theta)) * exp(-theta * x)) * exp(-theta * x))
+    return(term1 * term2 * term3)
+  } else {
+    term1 <- (theta / (1 + theta))
+    term2 <- exp(-2 * theta * x) * ((1 + theta) * exp(theta * x) + 2 * theta * x - 1)
+    return(term1 * term2)
+  }
+}
+
+# Negative log-likelihood function
+nll <- function(par) {
+  alpha <- par[1]
+  theta <- par[2]
+  
+  if (alpha <= 0 || theta <= 0) return(Inf)  # Parameter constraints
+  
+  dens <- dAPT(x, alpha, theta)
+  if (any(dens <= 0 | is.nan(dens))) return(Inf)  # Avoid log(0) or invalid values
+  
+  return(-sum(log(dens)))
+}
+
+# Parameter bounds
+lower <- c(0.00001, 0.00001)   # alpha > 0, theta > 0
+upper <- c(180, 180)
+
+# Run GenSA optimization
+set.seed(123)
+out <- GenSA(lower = lower, upper = upper, fn = nll,
+             control = list(verbose = TRUE))
+
+# Estimated parameters
+out[c("value","par","counts")]
+
+
+
+
+
+
+# CDF of APT distribution
+pAPT <- function(x, alpha, theta) {
+  if (alpha != 1) {
+    num <- alpha^(1 - (1 + (theta * x / (1 + theta)) * exp(-theta * x)) * exp(-theta * x)) - 1
+    den <- alpha - 1
+    return(num / den)
+  } else {
+    return(1 - (1 + (theta * x / (1 + theta)) * exp(-theta * x)) * exp(-theta * x))
+  }
+}
+
+
+# Extract estimated parameters
+alpha_hat <- out$par[1]
+theta_hat <- out$par[2]
+
+# Run Kolmogorov–Smirnov test
+ks_result <- ks.test(x, "pAPT", alpha_hat, theta_hat)
+
+# Print results
+print(ks_result)
+
+# Empirical CDF
+ecdf_x <- ecdf(x)
+
+# Sequence of points
+x_seq <- seq(min(x), max(x), length.out = 300)
+fitted_cdf <- pAPT(x_seq, alpha_hat, theta_hat)
+
+# Plot
+plot(ecdf_x, main = "Empirical CDF vs Fitted APT CDF",
+     xlab = "x", ylab = "CDF", col = "blue", lwd = 2)
+lines(x_seq, fitted_cdf, col = "red", lwd = 2)
+
+legend("bottomright", legend = c("Empirical CDF", "Fitted APT CDF"),
+       col = c("blue", "red"), lwd = 2)
+
+# --- PDF of APT distribution ---
+dAPT <- function(x, alpha, theta) {
+  if (alpha != 1) {
+    term1 <- (log(alpha) / (alpha - 1)) * (theta / (1 + theta))
+    term2 <- exp(-2 * theta * x) * ((1 + theta) * exp(theta * x) + 2 * theta * x - 1)
+    term3 <- alpha^(1 - (1 + (theta * x / (1 + theta)) * exp(-theta * x)) * exp(-theta * x))
+    return(term1 * term2 * term3)
+  } else {
+    term1 <- (theta / (1 + theta))
+    term2 <- exp(-2 * theta * x) * ((1 + theta) * exp(theta * x) + 2 * theta * x - 1)
+    return(term1 * term2)
+  }
+}
+
+# --- CDF of APT distribution ---
+pAPT <- function(x, alpha, theta) {
+  if (alpha != 1) {
+    num <- alpha^(1 - (1 + (theta * x / (1 + theta)) * exp(-theta * x)) * exp(-theta * x)) - 1
+    den <- alpha - 1
+    return(num / den)
+  } else {
+    return(1 - (1 + (theta * x / (1 + theta)) * exp(-theta * x)) * exp(-theta * x))
+  }
+}
+
+# --- Extract fitted parameters from optimization ---
+alpha_hat <- out$par[1]
+theta_hat <- out$par[2]
+
+# --- KS test ---
+ks_result <- ks.test(x, "pAPT", alpha_hat, theta_hat)
+print(ks_result)
+
+# --- Plotting ---
+par(mfrow = c(1, 2))   # 1 row, 2 plots side by side
+
+# 1. Histogram + Fitted PDF
+hist(x, breaks = 30, freq = FALSE, col = "lightgray",
+     main = "Histogram with Fitted PDF", xlab = "x", border = "white")
+curve(dAPT(x, alpha_hat, theta_hat), from = min(x), to = max(x),
+      add = TRUE, col = "red", lwd = 2)
+
+
+
+
+
+
+
+
+
+
+######## APTL #######
+
+# --- Load library ---
+library(GenSA)
+
+# --- Example dataset (replace with your data) ---
+x <- c(60,68,  21,  69,  29,  42,  73,  44,  41,  44,  38,  26,  30,  48,  30,  29,  43,  34,
+   53,  59,  43,  40,  92,  48,  77,  71,  37,  71,  73,  85,  64,  19,  39,  41,  13,  20,
+   59,  22,  30,  78,  21, 109, 102,  71,  64,  68,  78, 107,  39,  58, 127, 102,  86,  40,
+   50,  58,  33,  51,  82,  25,  86,  22,  30,  27,  60, 115, 124,  54,  29, 164,  50,  36,
+  40,  62,  90,  12,  36,  45,  43,  51,  22,  44,  26,  16,  58,  46,  43,  34,  41,  57,
+   73,  88, 182,  80,  88, 109,  69,  41,  66,  63,  34,  97,  55,  76,  93,  46, 155,  99,
+   35, 124, 176, 107, 177, 130,  64, 109, 125, 150, 115,  89,  93, 183,  84,  70, 118 , 61,
+   72,  91 , 58  ,97 ,110,  72,  36,  53,  72,  39,  61,  49,  35,   8, 106,  32,  41,  20,
+   44, 103,  50,  41, 101,  73,  56,  74,  58,  87, 139,  82,  87,  80,  67, 132,  43, 212,
+   94, 213, 122,  76,  53,  91,  36, 101, 184,  44,  66, 220, 191,  40, 189, 141, 212,  97,
+   53, 126, 234,  50,  94, 156, 124,  87,  97, 102,  55, 117,  52, 133, 214, 143,  65,  90,
+   38, 122, 233,  32
+)
+
+
+# --- PDF of APTL distribution ---
+dAPTL <- function(x, alpha, theta) {
+  if (alpha != 1) {
+    term1 <- (log(alpha) / (alpha - 1)) * ((theta^2) / (theta + 1)) * (1 + x) * exp(-theta * x)
+    term2 <- alpha^(1 - ((1 + theta + theta * x) / (theta + 1)) * exp(-theta * x))
+    return(term1 * term2)
+  } else {
+    return(((theta^2) / (theta + 1)) * (1 + x) * exp(-theta * x))
+  }
+}
+
+# --- CDF of APTL distribution ---
+pAPTL <- function(x, alpha, theta) {
+  if (alpha != 1) {
+    num <- alpha^(1 - ((1 + theta + theta * x) / (theta + 1)) * exp(-theta * x)) - 1
+    den <- alpha - 1
+    return(num / den)
+  } else {
+    return(1 - ((1 + theta + theta * x) / (theta + 1)) * exp(-theta * x))
+  }
+}
+
+# --- Negative log-likelihood ---
+nll_APTL <- function(par) {
+  alpha <- par[1]
+  theta <- par[2]
+  
+  if (alpha <= 0 || theta <= 0) return(Inf)  # parameter constraints
+  
+  dens <- dAPTL(x, alpha, theta)
+  if (any(dens <= 0 | is.nan(dens))) return(Inf)  # avoid log(0)
+  
+  return(-sum(log(dens)))
+}
+
+# --- Parameter bounds ---
+lower <- c(0.00001, 0.00001)
+upper <- c(100, 100)
+
+# --- Run GenSA optimization ---
+set.seed(123)
+out_APTL <- GenSA(lower = lower, upper = upper, fn = nll_APTL,
+                  control = list(verbose = TRUE))
+
+# --- Estimated parameters ---
+alpha_hat <- out_APTL$par[1]
+theta_hat <- out_APTL$par[2]
+print(out_APTL[c("value","par","counts")])
+
+# --- KS test ---
+ks_result <- ks.test(x, "pAPTL", alpha_hat, theta_hat)
+print(ks_result)
+
+# --- Plotting ---
+par(mfrow = c(1, 2))
+
+# 1. Histogram + Fitted PDF
+hist(x, breaks = 30, freq = FALSE, col = "lightgray",
+     main = "Histogram with Fitted APTL PDF", xlab = "x", border = "white")
+curve(dAPTL(x, alpha_hat, theta_hat), from = min(x), to = max(x),
+      add = TRUE, col = "red", lwd = 2)
+
+# 2. Empirical CDF + Fitted CDF
+ecdf_x <- ecdf(x)
+x_seq <- seq(min(x), max(x), length.out = 300)
+fitted_cdf <- pAPTL(x_seq, alpha_hat, theta_hat)
+
+plot(ecdf_x, main = "Empirical CDF vs Fitted APTL CDF",
+     xlab = "x", ylab = "CDF", col = "blue", lwd = 2)
+lines(x_seq, fitted_cdf, col = "red", lwd = 2)
+legend("bottomright", legend = c("Empirical CDF", "Fitted APTL CDF"),
+       col = c("blue", "red"), lwd = 2)
+
+
+
+
+##### Lindley #########
+# Load library
+library(GenSA)
+
+# Example data (replace this with your dataset)
+x <- c(60,68,  21,  69,  29,  42,  73,  44,  41,  44,  38,  26,  30,  48,  30,  29,  43,  34,
+   53,  59,  43,  40,  92,  48,  77,  71,  37,  71,  73,  85,  64,  19,  39,  41,  13,  20,
+   59,  22,  30,  78,  21, 109, 102,  71,  64,  68,  78, 107,  39,  58, 127, 102,  86,  40,
+   50,  58,  33,  51,  82,  25,  86,  22,  30,  27,  60, 115, 124,  54,  29, 164,  50,  36,
+  40,  62,  90,  12,  36,  45,  43,  51,  22,  44,  26,  16,  58,  46,  43,  34,  41,  57,
+   73,  88, 182,  80,  88, 109,  69,  41,  66,  63,  34,  97,  55,  76,  93,  46, 155,  99,
+   35, 124, 176, 107, 177, 130,  64, 109, 125, 150, 115,  89,  93, 183,  84,  70, 118 , 61,
+   72,  91 , 58  ,97 ,110,  72,  36,  53,  72,  39,  61,  49,  35,   8, 106,  32,  41,  20,
+   44, 103,  50,  41, 101,  73,  56,  74,  58,  87, 139,  82,  87,  80,  67, 132,  43, 212,
+   94, 213, 122,  76,  53,  91,  36, 101, 184,  44,  66, 220, 191,  40, 189, 141, 212,  97,
+   53, 126, 234,  50,  94, 156, 124,  87,  97, 102,  55, 117,  52, 133, 214, 143,  65,  90,
+   38, 122, 233,  32
+)
+
+# --- PDF of Lindley distribution ---
+dLindley <- function(x, theta) {
+  if (theta <= 0) return(rep(0, length(x)))
+  return((theta^2 / (1 + theta)) * (1 + x) * exp(-theta * x))
+}
+
+# --- CDF of Lindley distribution ---
+pLindley <- function(x, theta) {
+  if (theta <= 0) return(rep(0, length(x)))
+  return(1 - (1 + (theta * x) / (1 + theta)) * exp(-theta * x))
+}
+
+# --- Negative log-likelihood function ---
+nll <- function(par) {
+  theta <- par[1]
+  if (theta <= 0) return(Inf)
+  
+  dens <- dLindley(x, theta)
+  if (any(dens <= 0 | is.nan(dens))) return(Inf)
+  
+  return(-sum(log(dens)))
+}
+
+# --- Parameter bounds ---
+lower <- c(0.0001)
+upper <- c(100)
+
+# --- Run GenSA optimization ---
+set.seed(123)
+out <- GenSA(lower = lower, upper = upper, fn = nll,
+             control = list(verbose = TRUE))
+
+# Estimated parameter
+theta_hat <- out$par[1]
+print(out)
+
+# --- KS Test ---
+ks_result <- ks.test(x, "pLindley", theta_hat)
+print(ks_result)
+
+# --- Plotting ---
+par(mfrow = c(1, 2))
+
+# 1. Histogram + Fitted PDF
+hist(x, breaks = 30, freq = FALSE, col = "lightgray",
+     main = "Histogram with Fitted Lindley PDF", xlab = "x", border = "white")
+curve(dLindley(x, theta_hat), from = min(x), to = max(x),
+      add = TRUE, col = "red", lwd = 2)
+
+# 2. Empirical CDF vs Fitted CDF
+ecdf_x <- ecdf(x)
+x_seq <- seq(min(x), max(x), length.out = 300)
+fitted_cdf <- pLindley(x_seq, theta_hat)
+
+plot(ecdf_x, main = "Empirical vs Fitted Lindley CDF",
+     xlab = "x", ylab = "CDF", col = "blue", lwd = 2)
+lines(x_seq, fitted_cdf, col = "red", lwd = 2)
+legend("bottomright", legend = c("Empirical CDF", "Fitted Lindley CDF"),
+       col = c("blue", "red"), lwd = 2)
+
+
+
+#### Weibull #####
+# --- Load library ---
+library(GenSA)
+
+# --- Example dataset (replace with your data) ---
+x <- c(60,68,  21,  69,  29,  42,  73,  44,  41,  44,  38,  26,  30,  48,  30,  29,  43,  34,
+   53,  59,  43,  40,  92,  48,  77,  71,  37,  71,  73,  85,  64,  19,  39,  41,  13,  20,
+   59,  22,  30,  78,  21, 109, 102,  71,  64,  68,  78, 107,  39,  58, 127, 102,  86,  40,
+   50,  58,  33,  51,  82,  25,  86,  22,  30,  27,  60, 115, 124,  54,  29, 164,  50,  36,
+  40,  62,  90,  12,  36,  45,  43,  51,  22,  44,  26,  16,  58,  46,  43,  34,  41,  57,
+   73,  88, 182,  80,  88, 109,  69,  41,  66,  63,  34,  97,  55,  76,  93,  46, 155,  99,
+   35, 124, 176, 107, 177, 130,  64, 109, 125, 150, 115,  89,  93, 183,  84,  70, 118 , 61,
+   72,  91 , 58  ,97 ,110,  72,  36,  53,  72,  39,  61,  49,  35,   8, 106,  32,  41,  20,
+   44, 103,  50,  41, 101,  73,  56,  74,  58,  87, 139,  82,  87,  80,  67, 132,  43, 212,
+   94, 213, 122,  76,  53,  91,  36, 101, 184,  44,  66, 220, 191,  40, 189, 141, 212,  97,
+   53, 126, 234,  50,  94, 156, 124,  87,  97, 102,  55, 117,  52, 133, 214, 143,  65,  90,
+   38, 122, 233,  32
+)
+
+# --- PDF of Weibull distribution ---
+dWeibull_custom <- function(x, shape, scale) {
+  if (shape <= 0 || scale <= 0) return(rep(0, length(x)))
+  return((shape / scale) * (x / scale)^(shape - 1) * exp(-(x / scale)^shape))
+}
+
+# --- CDF of Weibull distribution ---
+pWeibull_custom <- function(x, shape, scale) {
+  if (shape <= 0 || scale <= 0) return(rep(0, length(x)))
+  return(1 - exp(-(x / scale)^shape))
+}
+
+# --- Negative log-likelihood ---
+nll_Weibull <- function(par) {
+  shape <- par[1]
+  scale <- par[2]
+  
+  if (shape <= 0 || scale <= 0) return(Inf)
+  
+  dens <- dWeibull_custom(x, shape, scale)
+  if (any(dens <= 0 | is.nan(dens))) return(Inf)
+  
+  return(-sum(log(dens)))
+}
+
+# --- Parameter bounds ---
+lower <- c(0.0001, 0.0001)  # shape > 0, scale > 0
+upper <- c(50, 500)
+
+# --- Run GenSA optimization ---
+set.seed(123)
+out_Weibull <- GenSA(lower = lower, upper = upper, fn = nll_Weibull,
+                     control = list(verbose = TRUE))
+
+# --- Estimated parameters ---
+shape_hat <- out_Weibull$par[1]
+scale_hat <- out_Weibull$par[2]
+print(out_Weibull[c("value","par","counts")])
+
+# --- KS test ---
+ks_result <- ks.test(x, "pWeibull_custom", shape_hat, scale_hat)
+print(ks_result)
+
+# --- Plotting ---
+par(mfrow = c(1, 2))
+
+# 1. Histogram + Fitted PDF
+hist(x, breaks = 30, freq = FALSE, col = "lightgray",
+     main = "Histogram with Fitted Weibull PDF", xlab = "x", border = "white")
+curve(dWeibull_custom(x, shape_hat, scale_hat), from = min(x), to = max(x),
+      add = TRUE, col = "red", lwd = 2)
+
+# 2. Empirical CDF + Fitted CDF
+ecdf_x <- ecdf(x)
+x_seq <- seq(min(x), max(x), length.out = 300)
+fitted_cdf <- pWeibull_custom(x_seq, shape_hat, scale_hat)
+
+plot(ecdf_x, main = "Empirical CDF vs Fitted Weibull CDF",
+     xlab = "x", ylab = "CDF", col = "blue", lwd = 2)
+lines(x_seq, fitted_cdf, col = "red", lwd = 2)
+legend("bottomright", legend = c("Empirical CDF", "Fitted Weibull CDF"),
+       col = c("blue", "red"), lwd = 2)
+
+
+
+## Combined Plot ###
+
+# --- Histogram of data ---
+hist(x, breaks =14, freq = FALSE, col = "lightgray",
+     main = "Histogram with Fitted APT and Lindley PDFs",
+     xlab = "x", border = "white")
+
+# --- Overlay fitted APT PDF ---
+curve(dAPT(x, alpha_hat, theta_hat),
+      from = min(x), to = max(x),
+      add = TRUE, col = "red", lwd = 2)
+
+# --- Overlay fitted Lindley PDF ---
+curve(dLindley(x, theta_hat),
+      from = min(x), to = max(x),
+      add = TRUE, col = "blue", lwd = 2, lty = 2)
+
+
+
+
+# Overlay APTL PDF
+curve(dAPTL(x, out_APTL$par[1], out_APTL$par[2]),
+      from = min(x), to = max(x),
+      add = TRUE, col = "blue", lwd = 2, lty = 2)
+
+# Overlay Weibull PDF
+curve(dWeibull_custom(x, out_Weibull$par[1], out_Weibull$par[2]),
+      from = min(x), to = max(x),
+      add = TRUE, col = "purple", lwd = 2, lty = 4)
+
+# Add Legend
+legend("topright",
+       legend = c("APT", "APTL", "Lindley", "Weibull"),
+       col = c("red", "blue", "darkgreen", "purple"),
+       lwd = 2, lty = c(1, 2, 3, 4))
+
+
+
+# -----------------------------------------------------------------------------
+# Profile Likelihood for the APT Distribution (Based on your first code block)
+# -----------------------------------------------------------------------------
+x <- c(0.0251, 0.0891, 0.0886, 0.3113, 0.8425, 0.2501, 0.4763,
+0.5650, 0.5671, 0.3451, 0.8645, 0.6566, 0.6751, 0.6748, 0.8375, 0.7696, 0.6753, 0.8391, 0.9836,
+0.8851, 0.9120, 0.9113, 1.0483, 1.0773, 1.1733, 1.0596, 1.5733, 1.7083, 1.2570, 1.7263, 1.2766,
+1.2985, 1.7630, 1.3211, 1.3503, 1.9316, 1.3551, 1.4595, 1.8808, 1.4880, 1.5728, 1.8881, 1.7460,
+1.8275, 1.8375, 1.7746, 1.8503, 1.8878, 1.9558, 2.2100, 2.0408, 2.0903, 2.1093, 2.1330, 2.2460,
+2.0048, 2.2878, 2.3203, 2.3513, 2.4951, 2.3470, 2.9911, 2.5260, 3.0256, 3.2678, 3.4045, 3.4846,
+3.7433, 3.9143, 3.7455, 4.8073, 5.5295, 5.4005, 6.5541, 5.4435, 9.096)
+
+# Use the estimated parameters from your GenSA optimization
+alpha_mle <-4.428  # e.g., 123.456 (your actual MLE value)
+theta_mle <- 0.791  # e.g., 4.567   (your actual MLE value)
+
+# Define the negative log-likelihood function (as in your original code)
+nll <- function(par, x) {
+  alpha <- par[1]
+  theta <- par[2]
+  if (alpha <= 0 || theta <= 0) return(Inf)
+  dens <- dAPT(x, alpha, theta)
+  if (any(dens <= 0 | is.nan(dens))) return(Inf)
+  return(-sum(log(dens)))
+}
+
+# Define a LOG-LIKELIHOOD function (just the negative of the nll)
+log_lik_APT <- function(alpha, theta, x) {
+  -nll(c(alpha, theta), x)
+}
+
+# Create a sequence of parameter values around the MLEs
+# (Adjust the 'length.out' and range ('by' or seq) for better resolution/range)
+alpha_vals <- seq(alpha_mle * 0.5, alpha_mle * 1.5, length.out = 100)
+theta_vals <- seq(theta_mle * 0.5, theta_mle * 1.5, length.out = 100)
+
+# 1. Profile Log-Likelihood for Alpha (fix theta at its MLE)
+# -----------------------------------------------------------------------------
+profile_alpha <- sapply(alpha_vals, function(a) {
+  log_lik_APT(alpha = a, theta = theta_mle, x = x)
+})
+
+# Plot profile for Alpha
+plot(alpha_vals, profile_alpha, type = "l",
+     xlab = expression(alpha),
+     ylab = "Profile Log-Likelihood",
+     main = "Profile Log-Likelihood for Alpha (theta fixed at MLE)")
+# Add a vertical line at the MLE
+abline(v = alpha_mle, col = "red", lty = 2)
+# Optional: Add a point at the maximum
+points(alpha_mle, max(profile_alpha), col = "red", pch = 19)
+
+
+# 2. Profile Log-Likelihood for Theta (fix alpha at its MLE)
+# -----------------------------------------------------------------------------
+profile_theta <- sapply(theta_vals, function(t) {
+  log_lik_APT(alpha = alpha_mle, theta = t, x = x)
+})
+
+# Plot profile for Theta
+plot(theta_vals, profile_theta, type = "l",
+     xlab = expression(theta),
+     ylab = "Profile Log-Likelihood",
+     main = "Profile Log-Likelihood for Theta (alpha fixed at MLE)")
+# Add a vertical line at the MLE
+abline(v = theta_mle, col = "red", lty = 2)
+# Optional: Add a point at the maximum
+points(theta_mle, max(profile_theta), col = "red", pch = 19)
+
+
+ # ==========================================
+# CDF of α-PTML Distribution
+# ==========================================
+
+# Define the CDF
+F_APTML <- function(x, alpha, theta) {
+  if (alpha != 1) {
+    return((alpha^(1 - (1 + (theta * x / (1 + theta)) * exp(-theta * x)) * exp(-theta * x)) - 1) / (alpha - 1))
+  } else {
+    return(1 - (1 + (theta * x / (1 + theta)) * exp(-theta * x)) * exp(-theta * x))
+  }
+}
+
+# ==========================================
+# Parameter combinations
+# ==========================================
+params <- list(
+  c(1.5, 1.1),
+  c(2.5, 2),
+  c(2, 1.3),
+  c(3, 3),
+  c(2, 0.7),
+  c(1.5, 2)
+)
+
+# Colors for each line
+cols <- c("black", "cyan", "blue", "green", "magenta", "purple")
+
+# ==========================================
+# Plot the CDF
+# ==========================================
+x <- seq(0, 4, length.out = 500)
+
+plot(NULL, xlim = c(0, 4), ylim = c(0, 1),
+     xlab = "x", ylab = "Cumulative distribution F(x)",
+     main = "",
+     cex.lab = 1.1, cex.axis = 1, las = 1)
+
+# Plot curves for each (α, θ)
+for (i in 1:length(params)) {
+  alpha <- params[[i]][1]
+  theta <- params[[i]][2]
+  lines(x, F_APTML(x, alpha, theta), col = cols[i], lwd = 2)
+}
+
+# Add legend
+legend("bottomright",
+       legend = c("alpha=1.5, theta=1.1",
+                  "alpha=2.5, theta=2.0",
+                  "alpha=2.0, theta=1.3",
+                  "alpha=3.0, theta=3.0",
+                  "alpha=2.0, theta=0.7",
+                  "alpha=1.5, theta=2.0"),
+       col = cols, lwd = 2, bty = "n", cex = 0.9)
+
+
